@@ -1,0 +1,44 @@
+﻿@using KycDemo.Signup
+@* Lists every request with its status. Virtualize only draws the visible rows, so 1000s stay fast. *@
+
+<div class="card">
+    <div class="card-header fw-bold">All requests (@Requests.Count, newest first)</div>
+    <div style="height: 75vh; overflow-y: auto">
+        <table class="table table-sm table-hover mb-0 text-nowrap">
+            <thead class="table-light sticky-top">
+                <tr><th>Request ID</th><th>Name</th><th>Status</th><th>Response</th></tr>
+            </thead>
+            <tbody>
+                <Virtualize Items="Requests" Context="op" ItemSize="33">
+                    <tr>
+                        <td>@op.Id</td>
+                        <td>@op.Name</td>
+                        <td><span class="badge @StatusColor(op.Status)">@op.Status</span></td>
+                        <td>@ResponseText(op)</td>
+                    </tr>
+                </Virtualize>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    [Parameter] public List<Operation> Requests { get; set; } = [];
+
+    // Bootstrap badge colour for each status
+    private static string StatusColor(string status) => status switch
+    {
+        "Completed" => "text-bg-success",   // green
+        "Processing" => "text-bg-primary",   // blue
+        "Failed" => "text-bg-danger",    // red
+        _ => "text-bg-warning"    // yellow: Pending / Sent (waiting)
+    };
+
+    // "-" -> "202" -> "202 → Customer 5 verified"   (or "200 → ..." on the fast path)
+    private static string ResponseText(Operation op) => (op.HttpCode, op.Result) switch
+    {
+        (null, _) => "-",            // still inside the 3 s wait
+        (var code, null) => $"{code}",      // answered, result not here yet
+        (var code, var result) => $"{code} → {result}"
+    };
+}

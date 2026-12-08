@@ -1,0 +1,22 @@
+﻿@* Shows what's happening inside the server. Only displays - the page passes in the numbers. *@
+
+<div class="card mb-3">
+    <div class="card-header fw-bold">Server side</div>
+        <div class="card-body py-2">
+            <table class="table table-sm mb-0">
+                <tr><td>In queue</td><td class="text-end fw-bold">@Queued</td></tr>
+                <tr><td>Processing</td><td class="text-end fw-bold">@Processing</td></tr>
+                <tr><td>Completed</td><td class="text-end fw-bold">@Completed</td></tr>
+                <tr><td>Thread pool threads</td><td class="text-end fw-bold">@Threads</td></tr>
+                <tr><td>Work waiting for a thread</td><td class="text-end fw-bold">@WaitingForThread</td></tr>
+            </table>
+        </div>
+</div>
+
+@code {
+    [Parameter] public int Queued { get; set; }
+    [Parameter] public int Processing { get; set; }
+    [Parameter] public int Completed { get; set; }
+    [Parameter] public int Threads { get; set; }
+    [Parameter] public long WaitingForThread { get; set; }
+}

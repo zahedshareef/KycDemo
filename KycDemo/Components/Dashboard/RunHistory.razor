@@ -1,0 +1,47 @@
+﻿@* One row per finished run, so polling and SignalR can be compared side by side *@
+
+<div class="card mb-3">
+    <div class="card-header fw-bold">Run history</div>
+    @if (Runs.Count == 0)
+    {
+        <div class="card-body text-secondary">No finished runs yet.</div>
+    }
+    else
+    {
+        <table class="table table-sm table-striped mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>Run</th>
+                    <th>Mode</th>
+                    <th>Signups</th>
+                    <th>Got result</th>
+                    <th>Gave up</th>
+                    <th>Status checks</th>
+                    <th>Avg delay</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var run in Runs)
+                {
+                    <tr>
+                        <td>@run.Number</td>
+                        <td>@run.Mode</td>
+                        <td>@run.Signups</td>
+                        <td>@run.GotResult</td>
+                        <td>@run.GaveUp</td>
+                        <td>@run.StatusChecks</td>
+                        <td>@run.AvgDelaySeconds.ToString("F2") s</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    // One finished run. Defined here because this is the component that shows it.
+    public record Row(int Number, string Mode, int Signups, int GotResult, int GaveUp,
+                      int StatusChecks, double AvgDelaySeconds);
+
+    [Parameter] public List<Row> Runs { get; set; } = [];
+}

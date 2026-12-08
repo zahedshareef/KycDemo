@@ -1,0 +1,31 @@
+﻿@* Shows what the customers experienced. Only displays - the page passes in the numbers. *@
+
+<div class="card mb-3">
+    <div class="card-header fw-bold">Customer side</div>
+        <div class="card-body py-2">
+            <table class="table table-sm mb-0 p-3">
+                <tr><td>Sent</td><td class="text-end fw-bold">@Sent</td></tr>
+                <tr><td>Got 200 (final result)</td><td class="text-end fw-bold">@Got200</td></tr>
+                <tr><td>Got 202 (accepted, result later)</td><td class="text-end fw-bold">@Got202</td></tr>
+                <tr><td class="ps-4 text-secondary">↳ got the result later</td><td class="text-end fw-bold">@GotResultLater</td></tr>
+                <tr><td class="ps-4 text-secondary">↳ still waiting</td><td class="text-end fw-bold">@(Got202 - GotResultLater - GaveUp)</td></tr>
+                <tr><td class="ps-4 text-secondary">↳ gave up after 5 min</td><td class="text-end fw-bold">@GaveUp</td></tr>
+                <tr><td>Status checks sent (GET)</td><td class="text-end fw-bold">@StatusChecks</td></tr>
+                <tr><td>Avg delay after result was ready</td><td class="text-end fw-bold">@AvgDelayAfterReady.ToString("F2") s</td></tr>
+                <tr><td>Failed</td><td class="text-end fw-bold">@Failed</td></tr>
+                <tr><td>Avg response time</td><td class="text-end fw-bold">@AvgSeconds.ToString("F1") s</td></tr>
+            </table>
+        </div>
+</div>
+
+@code {
+    [Parameter] public int Sent { get; set; }
+    [Parameter] public int Got200 { get; set; }
+    [Parameter] public int Got202 { get; set; }
+    [Parameter] public int GotResultLater { get; set; }
+    [Parameter] public int GaveUp { get; set; }
+    [Parameter] public int Failed { get; set; }
+    [Parameter] public double AvgSeconds { get; set; }
+    [Parameter] public int StatusChecks { get; set; }
+    [Parameter] public double AvgDelayAfterReady { get; set; }
+}

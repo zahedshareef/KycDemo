@@ -1,0 +1,297 @@
+﻿@page "/loadtest"
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@using KycDemo.Signup
+@using KycDemo.Components.Dashboard
+@using System.Collections.Concurrent
+@using System.Text.Json
+@using Microsoft.AspNetCore.SignalR.Client
+@inject HttpClient Http
+@inject OperationStore Operations
+
+<div class="container-fluid py-3">
+    <h3 class="mb-3">Load test</h3>
+
+    <div class="row g-3">
+
+        @* Left column: settings, counters, history *@
+        <div class="col-lg-4">
+
+            <div class="card mb-3">
+                <div class="card-header fw-bold">Settings</div>
+                <div class="card-body">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="useQueue" @bind="useQueue" />
+                        <label class="form-check-label" for="useQueue">Message broker solution ON</label>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" id="useSignalR" @bind="useSignalR" />
+                        <label class="form-check-label" for="useSignalR">Get results by SignalR (unticked = polling)</label>
+                    </div>
+
+                    <div class="row g-2 align-items-center mb-2">
+                        <label class="col-7 col-form-label" for="delay">Provider delay (seconds)</label>
+                        <div class="col-5"><input class="form-control form-control-sm" type="number" id="delay" @bind="delay" /></div>
+                    </div>
+                    <div class="row g-2 align-items-center mb-3">
+                        <label class="col-7 col-form-label" for="count">Signups per minute</label>
+                        <div class="col-5"><input class="form-control form-control-sm" type="number" id="count" @bind="count" /></div>
+                    </div>
+
+                    <button class="btn btn-primary w-100" @onclick="Run" disabled="@running">
+                        @(running ? "Running..." : "Start")
+                    </button>
+
+                    @if (error is not null)
+                    {
+                        <pre class="alert alert-danger mt-3 mb-0 small" style="white-space: pre-wrap">@error</pre>
+                    }
+                </div>
+            </div>
+
+            <CustomerStats Sent="sent" Got200="got200" Got202="got202"
+                           GotResultLater="gotResultLater" GaveUp="gaveUp"
+                           Failed="failed" AvgSeconds="AvgSeconds"
+                           StatusChecks="statusChecks" AvgDelayAfterReady="AvgDelayAfterReady" />
+
+            <ServerStats Queued="Stats.Queued" Processing="Stats.Processing" Completed="Stats.Completed"
+                         Threads="ThreadPool.ThreadCount" WaitingForThread="ThreadPool.PendingWorkItemCount" />
+
+            <RunHistory Runs="history" />
+        </div>
+
+        @* Right column: all requests, loaded from SQL *@
+        <div class="col-lg-8">
+            <RequestsTable Requests="requests" />
+        </div>
+
+    </div>
+</div>
+
+@code {
+    private bool useQueue, useSignalR;
+    private bool running;          // true while a run is in progress (disables Start)
+    private bool runWithSignalR;   // the mode chosen when the current run started
+    private string? error;         // shown on the page if a run fails
+    private int delay = 60, count = 1000;
+    private int sent, responded, got200, got202, failed;
+    private int gotResultLater, gaveUp; // what happened to the customers who got a 202
+    private int statusChecks;           // GET /api/signup/{id} calls sent
+    private double totalSeconds;        // sum of POST response times
+    private double totalDelayMs;        // sum of (customer learned the result - result was saved)
+    private System.Threading.Timer? refresh;
+
+    private List<Operation> requests = [];   // latest rows from SQL, refreshed by the timer
+    private bool refreshing;                  // skip a tick if the previous query is still running
+
+    // SignalR: one connection for all simulated customers
+    private HubConnection? hub;
+    // operationId -> "promise" completed when the server pushes that operation's result
+    private readonly ConcurrentDictionary<Guid, TaskCompletionSource<string>> pushWaiters = new();
+
+    private readonly List<RunHistory.Row> history = [];
+
+    private double AvgSeconds => responded == 0 ? 0 : totalSeconds / responded;
+    private double AvgDelayAfterReady => gotResultLater == 0 ? 0 : totalDelayMs / 1000 / gotResultLater;
+
+    // Twice a second: load the latest rows from SQL, then redraw
+    protected override void OnInitialized() =>
+        refresh = new System.Threading.Timer(_ => InvokeAsync(RefreshAsync), null, 0, 500);
+
+    private async Task RefreshAsync()
+    {
+        if (refreshing) return;
+        refreshing = true;
+        try
+        {
+            requests = await Operations.AllAsync();
+        }
+        catch
+        {
+            // database not reachable for a moment - keep showing the last list
+        }
+        finally
+        {
+            refreshing = false;
+        }
+        StateHasChanged();
+    }
+
+    private async Task Run()
+    {
+        running = true;
+        error = null;
+        try
+        {
+            sent = responded = got200 = got202 = failed = gotResultLater = gaveUp = statusChecks = 0;
+            totalSeconds = totalDelayMs = 0;
+            Stats.Reset();
+
+            // Remember the mode for this whole run (changing the checkbox mid-run won't mix modes)
+            runWithSignalR = useQueue && useSignalR;
+            var mode = !useQueue ? "Queue OFF" : runWithSignalR ? "SignalR" : "Polling";
+
+            if (runWithSignalR)
+                await ConnectSignalR();
+
+            var gap = TimeSpan.FromMilliseconds(60_000.0 / count); // spread evenly over 1 minute
+            var signups = new List<Task>();
+
+            for (int i = 1; i <= count; i++)
+            {
+                signups.Add(SendOne($"Customer {i}")); // start it, don't wait for it
+                await Task.Delay(gap);
+            }
+
+            await Task.WhenAll(signups); // wait until every customer has a result (or gave up)
+
+            history.Add(new RunHistory.Row(history.Count + 1, mode, sent, gotResultLater, gaveUp,
+                                           statusChecks, AvgDelayAfterReady));
+        }
+        catch (Exception ex)
+        {
+            error = ex.ToString(); // full details: type, message and where it happened
+        }
+        finally
+        {
+            running = false; // re-enable Start whatever happened
+        }
+    }
+
+    // Open the SignalR connection once and keep it for later runs
+    private async Task ConnectSignalR()
+    {
+        if (hub is not null)
+            return;
+
+        hub = new HubConnectionBuilder()
+            .WithUrl(new Uri(Http.BaseAddress!, "hubs/signup"))
+            .WithAutomaticReconnect()
+            .Build();
+
+        // When the server pushes "Completed", hand the result to whoever is waiting for that operation
+        hub.On<Guid, string>("Completed", (operationId, result) =>
+        {
+            if (pushWaiters.TryRemove(operationId, out var push))
+                push.TrySetResult(result);
+        });
+
+        await hub.StartAsync();
+    }
+
+    private async Task SendOne(string name)
+    {
+        sent++;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await Http.PostAsync($"api/signup?name={Uri.EscapeDataString(name)}&useQueue={useQueue}&delay={delay}", null);
+        }
+        catch
+        {
+            failed++; // e.g. HttpClient gave up after 100 s
+            return;
+        }
+
+        switch ((int)response.StatusCode)
+        {
+            case 200: got200++; break;   // got the final result
+            case 202: got202++; break;   // accepted, result comes later
+            default: failed++; return;   // e.g. 400 or 500
+        }
+
+        responded++;
+        totalSeconds += timer.Elapsed.TotalSeconds;
+
+        // 202 = not finished yet: find out the result, by polling or by SignalR
+        if (response.StatusCode == System.Net.HttpStatusCode.Accepted)
+        {
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var operationId = body.GetProperty("operationId").GetGuid();
+
+            if (runWithSignalR)
+                await WaitForPush(operationId);
+            else
+                await WaitForResult(operationId);
+        }
+    }
+
+    // POLLING: ask every 5 s (same as the Signup page). Give up after 5 minutes.
+    private async Task WaitForResult(Guid operationId)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            while (timer.Elapsed < TimeSpan.FromMinutes(5))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5));
+                statusChecks++;
+                var op = await Http.GetFromJsonAsync<JsonElement>($"api/signup/{operationId}");
+
+                if (op.GetProperty("status").GetString() == "Completed")
+                {
+                    await GotResultAsync(operationId);
+                    return;
+                }
+            }
+        }
+        catch
+        {
+            // e.g. the API or the database was unreachable
+        }
+        gaveUp++;
+    }
+
+    // SIGNALR: say "watch this operation", check once in case it's already done, then wait for the push
+    private async Task WaitForPush(Guid operationId)
+    {
+        // 1. Be ready to receive the push BEFORE asking to join, so we can't miss it
+        var push = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pushWaiters[operationId] = push;
+
+        try
+        {
+            // 2. Join this operation's group on the hub
+            await hub!.InvokeAsync("Watch", operationId);
+
+            // 3. Backup check: the result may have been saved before we joined the group
+            statusChecks++;
+            var op = await Http.GetFromJsonAsync<JsonElement>($"api/signup/{operationId}");
+
+            // 4. Not done yet? Wait for the server to push it (max 5 minutes)
+            if (op.GetProperty("status").GetString() != "Completed")
+                await push.Task.WaitAsync(TimeSpan.FromMinutes(5));
+
+            await GotResultAsync(operationId);
+            return;
+        }
+        catch
+        {
+            // timed out after 5 minutes, or the connection / GET failed
+        }
+        finally
+        {
+            pushWaiters.TryRemove(operationId, out _); // clean up either way
+        }
+        gaveUp++;
+    }
+
+    // Count a delivered result and how long after it was ready the customer found out
+    private async Task GotResultAsync(Guid operationId)
+    {
+        var now = DateTime.UtcNow;          // take the time first, before the database call
+        gotResultLater++;
+        if ((await Operations.GetAsync(operationId))?.CompletedAt is { } completedAt)
+            totalDelayMs += (now - completedAt).TotalMilliseconds;
+    }
+
+    // Clean up the timer and the SignalR connection when leaving the page
+    public async ValueTask DisposeAsync()
+    {
+        refresh?.Dispose();
+        if (hub is not null)
+            await hub.DisposeAsync();
+    }
+}

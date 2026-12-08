@@ -1,0 +1,70 @@
+﻿@page "/signup"
+@rendermode InteractiveAuto
+@using System.Net
+@using System.Text.Json
+@inject HttpClient Http
+
+<h3>Open an account</h3>
+
+<input @bind="name" placeholder="Full name" />
+<label>Provider delay (s): <input type="number" @bind="delay" style="width:60px" /></label>
+<button @onclick="Submit" disabled="@busy">Sign up</button>
+
+<p>@message</p>
+
+@code {
+    private string name = "";
+    private int delay = 60;      // lets you show the fast (200) and slow (202) paths in the demo
+    private string message = "";
+    private bool busy;           // disables the button while we wait
+
+    private async Task Submit()
+    {
+        busy = true;
+        message = "Verifying... please wait";
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        // 1. Build the request with a NEW key for this click.
+        //    If this exact request were retried (e.g. network drop), the retry would reuse this key.
+        var request = new HttpRequestMessage(HttpMethod.Post,
+            $"api/signup?name={Uri.EscapeDataString(name)}&delay={delay}");
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+
+        var response = await Http.SendAsync(request);
+        if (!response.IsSuccessStatusCode)
+        {
+            message = $"Something went wrong ({(int)response.StatusCode})";
+            busy = false;
+            return;
+        }
+
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        // 2. 202 = accepted but not finished: keep asking until it is
+        if (response.StatusCode == HttpStatusCode.Accepted)
+        {
+            var operationId = body.GetProperty("operationId").GetString();
+            message = "Still verifying... the result will appear here";
+            StateHasChanged(); // update the screen now, before the loop starts
+
+            while (timer.Elapsed < TimeSpan.FromMinutes(5)) // give up after 5 minutes
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5));   // wait 5 s between checks
+                body = await Http.GetFromJsonAsync<JsonElement>($"api/signup/{operationId}");
+
+                var status = body.GetProperty("status").GetString();
+                if (status is "Completed" or "Failed")
+                    break;
+            }
+        }
+
+        // 3. Show the final outcome (from the 200 directly, or from the last poll)
+        message = body.GetProperty("status").GetString() switch
+        {
+            "Completed" => $"{body.GetProperty("result").GetString()} (after {timer.Elapsed.TotalSeconds:F0} s)",
+            "Failed" => "Verification failed, please try again",
+            _ => "This is taking longer than expected. We'll let you know when it's done."
+        };
+        busy = false;
+    }
+}

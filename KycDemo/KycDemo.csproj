@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+		<UserSecretsId>47601f6e-c469-4c91-8059-2710e82cbc9b</UserSecretsId>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\KycDemo.Client\KycDemo.Client.csproj" />
+		<PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.*" />
+		<PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.*" />
+		<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.*" />
+		<PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.*" />
+		<PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.*" />
+		<PackageReference Include="RabbitMQ.Client" Version="7.3.0" />
+	</ItemGroup>
+
+</Project>
